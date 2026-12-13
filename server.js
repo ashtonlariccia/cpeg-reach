@@ -1,7 +1,7 @@
 const express = require("express");
-const { exec } = require("child_process");
+const { execFile } = require("child_process");
+const net = require("net");
 const path = require("path");
-const fs = require("fs");
 
 const app = express();
 app.use(express.urlencoded({ extended: false }));
@@ -11,6 +11,15 @@ const recent = [
   { host: "shop-printer.club", status: "up", detail: "1 packet, 12 ms" },
   { host: "booth-cam.club", status: "down", detail: "no reply" }
 ];
+
+// A host is either a literal IP or a DNS name made of letters, digits,
+// hyphens and dots. Nothing else (spaces, ; | & $ ` quotes, leading "-")
+// can reach ping.
+const HOSTNAME = /^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*\.?$/;
+
+function validHost(host) {
+  return net.isIP(host) !== 0 || HOSTNAME.test(host);
+}
 
 function escapeHtml(value) {
   return String(value)
@@ -78,7 +87,15 @@ app.post("/", (req, res) => {
   if (!host) {
     return res.status(400).type("html").send(page("Host is required.", null));
   }
-  exec(`ping -c 1 -W 2 ${host}`, { timeout: 4000 }, (err, stdout, stderr) => {
+  if (!validHost(host)) {
+    return res.status(400).type("html").send(page("Enter a hostname or an IP address.", null));
+  }
+  // execFile runs ping directly with an argument list: no shell, so the host
+  // is one argument and never parsed as a command.
+  const args = ["-c", "1", "-W", "2"];
+  if (net.isIP(host) === 6) args.push("-6");
+  args.push(host);
+  execFile("ping", args, { timeout: 4000 }, (err, stdout, stderr) => {
     const detail = (stdout || stderr || (err && err.message) || "no reply").slice(0, 800);
     const status = err ? "down" : "up";
     res.type("html").send(page(null, { host, status, detail }));
